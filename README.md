@@ -46,4 +46,4 @@ Use [the versioned sample](examples/policy.json) and [agent instructions](exampl
 
 ## Package website downloads
 
-Run `sh scripts/downloads.sh` on an Apple silicon Mac before serving or distributing the site. This creates the macOS beta and cross-platform source archives inside site/downloads. Other hosts generate only the source archive. The Mac build is not notarized. Build from source if macOS blocks the download.
+Run `bun run build:site` from the repository root. Vercel runs this command and serves `site/`. The build cross-compiles the Apple silicon binary and packages both downloads without requiring a system ZIP utility. The Mac build is not notarized. Build from source if macOS blocks the download.

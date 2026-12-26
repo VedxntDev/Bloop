@@ -13,7 +13,8 @@
     "test": "bun test",
     "build": "bun build index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --outfile dist/bloop && bun scripts/checksum.ts",
     "typecheck": "tsc --noEmit",
-    "verify": "bun run typecheck && bun test && bun run build"
+    "verify": "bun run typecheck && bun test && bun run build",
+    "build:site": "bun build index.ts --compile --target=bun-darwin-arm64 --no-compile-autoload-dotenv --no-compile-autoload-bunfig --outfile dist/bloop-mac && bun scripts/downloads.ts"
   },
   "dependencies": {
     "@clack/prompts": "^1.7.0",
@@ -24,6 +25,7 @@
   "devDependencies": {
     "@types/bun": "^1.1.2",
     "@types/node": "^20.14.2",
+    "fflate": "0.8.2",
     "prettier": "3.6.2",
     "typescript": "5.9.3"
   }
