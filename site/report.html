@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; connect-src 'none'"
+    />
+    <title>Bloop Git | Team report</title>
+    <link rel="stylesheet" href="styles.css" />
+    <link rel="icon" href="favicon.svg" />
+    <script defer src="report.js"></script>
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="header-inner">
+        <a class="brand-link" href="index.html"
+          ><img src="favicon.svg" width="30" height="30" alt="" />Bloop Git</a
+        ><a href="index.html#docs">Command reference</a>
+      </div>
+    </header>
+    <main class="page-shell">
+      <section class="content-section">
+        <h1 class="section-title">Review a batch of checks</h1>
+        <p>
+          Open one or more local Bloop JSON files. This page reads the results
+          in memory. It never uploads files or saves them between visits.
+        </p>
+        <pre class="code-block">
+bloop check --base origin/main --json &gt; ../check.json</pre
+        >
+        <p>
+          Each file counts as one run, including duplicates. Results reflect the
+          policy used for each run. An empty violations list cannot establish
+          that tests passed.
+        </p>
+        <label class="report-input"
+          >Choose local reports
+          <input type="file" multiple accept=".json" id="files"
+        /></label>
+        <div aria-live="polite" id="summary"></div>
+        <div class="report-scroll">
+          <table class="report-table">
+            <thead>
+              <tr>
+                <th>Run</th>
+                <th>Result</th>
+                <th>Committed paths</th>
+                <th>Staged paths</th>
+                <th>Violations</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

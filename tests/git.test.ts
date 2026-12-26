@@ -4,18 +4,13 @@ import { execSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
-const SANDBOX_DIR = path.resolve(import.meta.dir, "sandbox");
+import { tmpdir } from "node:os";
+const SANDBOX_DIR = fs.mkdtempSync(path.join(tmpdir(), "bloop-service-"));
 
 describe("GitService tests", () => {
   let git: GitService;
 
   beforeAll(() => {
-    // 1. Set up clean sandbox directory
-    if (fs.existsSync(SANDBOX_DIR)) {
-      fs.rmSync(SANDBOX_DIR, { recursive: true, force: true });
-    }
-    fs.mkdirSync(SANDBOX_DIR, { recursive: true });
-
     // 2. Initialize temporary git repository
     execSync("git init -b main", { cwd: SANDBOX_DIR });
     // Configure mock username/email locally for commits
@@ -23,6 +18,7 @@ describe("GitService tests", () => {
     execSync("git config user.email 'bloop@test.com'", { cwd: SANDBOX_DIR });
 
     git = new GitService(SANDBOX_DIR);
+    git.run(["config", "commit.gpgsign", "false"]);
   });
 
   afterAll(() => {

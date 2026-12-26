@@ -1,8 +1,8 @@
 import { GitService } from "../git/git.service.ts";
-import { getAgentModel } from "../ai/ai.config.ts";
-import { renderMarkdown, logger } from "../utils/terminal.ts";
-import { select, text, confirm, isCancel, spinner } from "@clack/prompts";
-import { generateText } from "ai";
+import { inspect, terminal } from "./status";
+import { logger } from "../utils/terminal.ts";
+import { select, text, confirm, isCancel } from "@clack/prompts";
+
 import chalk from "chalk";
 
 export async function branchCommand() {
@@ -15,7 +15,11 @@ export async function branchCommand() {
 
   const currentBranch = git.getCurrentBranch();
 
-  console.log(chalk.bold.cyan(`\n🌿 Branch Workflow Assistant (Current: ${currentBranch})`));
+  console.log(
+    chalk.bold.cyan(
+      `\n🌿 Branch Workflow Assistant (Current: ${currentBranch})`,
+    ),
+  );
 
   const choice = await select({
     message: "What branch action would you like to perform?",
@@ -71,7 +75,7 @@ async function createBranch(git: GitService) {
     logger.warn("You have uncommitted changes in your working tree.");
     const proceed = await confirm({
       message: "Do you want to create and switch to a new branch anyway?",
-      initialValue: true,
+      initialValue: false,
     });
     if (isCancel(proceed) || !proceed) return;
   }
@@ -117,7 +121,8 @@ async function switchBranch(git: GitService, currentBranch: string) {
   if (isDirty) {
     logger.warn("You have uncommitted changes in your working tree.");
     const proceed = await confirm({
-      message: "Switching branches may discard or carry over uncommitted changes. Switch anyway?",
+      message:
+        "Switching branches may discard or carry over uncommitted changes. Switch anyway?",
       initialValue: false,
     });
     if (isCancel(proceed) || !proceed) return;
@@ -148,6 +153,11 @@ async function deleteBranch(git: GitService, currentBranch: string) {
 
   if (isCancel(target)) return;
 
+  console.log(git.run(["worktree", "list"]));
+  console.log(
+    "Commits outside HEAD:",
+    git.run(["rev-list", "--count", "HEAD.." + git.resolve(target)]),
+  );
   logger.warn(`You are about to delete branch "${target}".`);
   const confirmDelete = await confirm({
     message: `Are you absolutely sure you want to delete branch "${target}"? This operation cannot be undone.`,
@@ -160,20 +170,7 @@ async function deleteBranch(git: GitService, currentBranch: string) {
   }
 
   try {
-    // Attempt normal delete
-    let output = "";
-    try {
-      output = git.deleteBranch(target, false);
-    } catch {
-      // Prompt for force delete if not fully merged
-      logger.warn(`Branch "${target}" is not fully merged into the current branch.`);
-      const force = await confirm({
-        message: "Force delete branch anyway?",
-        initialValue: false,
-      });
-      if (isCancel(force) || !force) return;
-      output = git.deleteBranch(target, true);
-    }
+    const output = git.deleteBranch(target);
     logger.success(`Deleted branch: "${target}"`);
     console.log(chalk.dim(output));
   } catch (error: any) {
@@ -184,7 +181,7 @@ async function deleteBranch(git: GitService, currentBranch: string) {
 async function compareBranch(git: GitService, currentBranch: string) {
   const branches = git.getBranches();
   const targets = branches.filter((b) => b !== currentBranch);
-  
+
   // Default base guess
   let defaultBase = "main";
   if (!branches.includes("main") && branches.includes("master")) {
@@ -204,48 +201,5 @@ async function compareBranch(git: GitService, currentBranch: string) {
 
   if (isCancel(baseInput) || !baseInput.trim()) return;
 
-  const base = baseInput.trim();
-
-  const s = spinner();
-  s.start(`Comparing current branch "${currentBranch}" against "${base}"...`);
-
-  try {
-    const diff = git.getDiffBetween(base, currentBranch);
-    const commits = git.getCommitsBetween(base, currentBranch);
-
-    if (!diff.trim() && commits.length === 0) {
-      s.stop("Branches are identical.");
-      logger.info(`"${currentBranch}" is fully caught up and identical to "${base}".`);
-      return;
-    }
-
-    const model = getAgentModel();
-    const prompt = `
-You are Bloop, a friendly AI Git assistant. Summarize the differences between the current branch "${currentBranch}" and the base branch "${base}".
-Here are the commits added on "${currentBranch}":
-${commits.map((c) => `- ${c.hash}: ${c.message} (${c.author})`).join("\n") || "none"}
-
-Here is the diff:
-${diff.slice(0, 12000)} ${diff.length > 12000 ? "\n...[diff truncated]" : ""}
-
-Provide a clean, styled Markdown overview containing:
-1. **Summary of branch status**: Briefly summarize what this branch does and how many commits ahead it is.
-2. **Key Changes**: Bullet points of files modified and the key modifications.
-3. **Verdict/Suggestions**: Safe to merge, requires review, or any potential conflicts/actions.
-
-Use developer-friendly language and clean markdown structure.
-`;
-
-    const { text: summaryText } = await generateText({
-      model,
-      prompt,
-    });
-
-    s.stop("Comparison complete:");
-    console.log(renderMarkdown(summaryText));
-    console.log();
-  } catch (error: any) {
-    s.stop("Failed to compare branches.");
-    logger.error(`AI Error: ${error.message || error}`);
-  }
+  console.log(terminal(inspect(git, { base: baseInput.trim() }), true));
 }

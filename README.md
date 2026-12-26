@@ -1,103 +1,49 @@
-# Bloop 🤖
+# Bloop Git
 
-Bloop is an intelligent, AI-powered Git and GitHub workflow CLI helper assistant. It understands the context of your repository, staged and unstaged code changes, branch history, and helps automate common development workflows safely.
+Check what a reviewer can see before pushing. This source beta compares a local branch with a merge base and shows what remains staged, unstaged or untracked.
 
-Bloop uses **TypeScript**, the **Bun runtime**, and the **Vercel AI SDK** with **OpenRouter** to interact with LLMs, providing a beautiful terminal user interface (TUI) powered by **Chalk** and **Clack Prompts**.
+## Build
 
----
+Use Git and Bun 1.3.14. From the project root run
 
-## Features
-
-1. **`bloop status` — Intelligent Repository Summary**
-   * Inspects staged, unstaged, and untracked changes, as well as upstream sync status.
-   * Feeds the state to the AI to generate a natural, developer-friendly 2-3 sentence overview of what you are working on and what step to take next.
-
-2. **`bloop commit` — Smart Conventional Commit Suggestions**
-   * Automatically prompts you to stage files (e.g. `git add .`) if none are staged.
-   * Feeds the actual staged file diff into the AI to write a concise Conventional Commit message (`feat`, `fix`, `docs`, etc.).
-   * Allows you to approve/commit, manually edit, regenerate, or cancel.
-   * **Never commits automatically** without explicit confirmation.
-
-3. **`bloop branch` — Safe Branch Workflows**
-   * Provides an interactive menu to List, Create, Switch, and Delete branches.
-   * Warns you before switching or creating branches if you have uncommitted files.
-   * Requires strict confirmation before deleting branches.
-   * Includes a **Compare** action that analyzes commit history and diffs between your branch and a base branch (e.g., `main`), providing an AI-generated summary of differences.
-
-4. **`bloop pr` — Pull Request Descriptions**
-   * Compares your current branch to a base branch.
-   * Extracts commits and code changes to construct a structured PR description including: **Summary, Key Changes, Motivation & Context, Testing Considerations, and Risks/Breaking Changes**.
-   * Provides both a beautiful terminal preview and the raw Markdown for easy copy-pasting into GitHub/GitLab, with an option to save to `PR_DESCRIPTION.md`.
-
-5. **`bloop changelog` — categorized Markdown Release Notes**
-   * Scans commit ranges (e.g. `v1.0.0..v1.1.0` or `v2.0.0..HEAD`).
-   * Automatically detects and suggests the latest git tag as a starting reference.
-   * Uses AI to group commits into categorized Markdown notes: **Features, Bug Fixes, Maintenance & Refactoring, Documentation, and Breaking Changes**.
-   * Allows you to review, copy raw markdown, or save/prepend it to a `CHANGELOG.md` file.
-
----
-
-## Installation & Setup
-
-### Prerequisites
-
-Bloop requires the [Bun runtime](https://bun.sh/). If you do not have it, install it using:
-```bash
-curl -fsSL https://bun.sh/install | bash
+```sh
+bun install --frozen-lockfile
+bun run verify
+./dist/bloop status --explain
 ```
 
-### 1. Install Dependencies
+The build writes a standalone executable and SHA256SUMS in dist. Use the absolute path to that binary from another checkout. No global install is required. Removing the binary uninstalls this beta. A previous bloop alias may still point at an older checkout.
 
-Navigate to the `Bloop` directory and install the packages:
-```bash
-cd Bloop
-bun install
+Open [the interactive website](site/index.html) directly. All examples in the playground are simulations. The separate [team report](site/report.html) reads local JSON reports in memory and has no remote backend.
+
+## Daily use
+
+```sh
+bloop
+bloop check --base origin/main --explain
+bloop check --base origin/main --policy examples/policy.json --json
+bloop check --base origin/main --format md
+bloop pr origin/main --save
+bloop changelog v1.0.0..HEAD --save
+bloop menu
 ```
 
-### 2. Configure API Keys
+- Bare invocation falls back to local status when origin/HEAD is absent. Explicit check and pr require a base or cached origin/HEAD. No fetch, push or test execution. Cached upstream counts can be stale. The committed comparison lists both endpoints of a rename. Staged and unstaged changes are measured separately.
+- Status and check expose local paths. Keep JSON private. Markdown exports only committed scope. The pr command also appends a recognized committed PR template. Review templates before sharing. Save explicitly prompts before writing in the current directory.
+- Stage selected changes yourself with Git. The interactive commit command previews the existing index, allows editing and asks for approval. Standard Git hooks still run. Branch deletion uses Git's non-force mode.
+- Only commit --ai can request a title from OpenRouter. Export OPENROUTER_API_KEY in your shell and optionally OPENROUTER_DEFAULT_MODEL. Review the exact proposed body before approval. Filename filtering is heuristic. The binary disables Bun dotenv and bunfig autoload. Source execution can inherit Bun project configuration. Use trusted checkouts.
+- Git output is bounded at 32 MiB per invocation with a 30-second timeout. Unsupported encodings, missing history and ambiguous refs fail closed. Git snapshots can change after inspection. The tool provides no proof of test success or live remote state.
 
-Bloop relies on **OpenRouter** to run language models. Create a `.env` file in the `Bloop` directory (or use the one in the parent workspace):
+## Policy and automation
 
-```env
-OPENROUTER_API_KEY="your_openrouter_api_key_here"
-OPENROUTER_DEFAULT_MODEL="google/gemini-2.5-flash"  # Or any other model
-```
+Use [the versioned sample](examples/policy.json) and [agent instructions](examples/agent.md). Run from the repository root or pass absolute paths. Rules never execute commands. Unknown keys fail validation.
 
----
+- Exit 0 means inspection complete without violations. Exit 1 indicates conflicts or policy failure. Exit 2 indicates incomplete analysis or invalid inputs.
+- requireBase and requireExplicitBase distinguish a resolved base from an explicit argument. rejectBehind checks cached upstream counts only. requireClean covers staged, unstaged and untracked paths.
+- rejectPartial covers index plus working tree. rejectOverlap covers committed plus staged paths. failOnPartialStaging combines both. warnOnUntrackedTests and rejectUntrackedTests use filename heuristics. blockUntrackedPatterns matches basenames with globs. blockedPrefixes checks committed paths. maxFiles bounds committed path count.
+- CI uses full history and checks the PR comparison. CI cannot see files left on the author's machine. The local team report counts reports, including duplicates, without tracking individuals.
 
-## Usage
 
-You can run Bloop directly using Bun:
+## Package website downloads
 
-```bash
-# Start the interactive main menu (any of these work)
-bun index.ts
-bun index.ts hi
-bun index.ts hello
-bun index.ts menu
-
-# Directly execute commands
-bun index.ts status
-bun index.ts commit
-bun index.ts branch
-bun index.ts pr [base-branch]
-bun index.ts changelog [range]
-```
-
-### Creating a Global Alias
-
-To run Bloop from anywhere on your system, you can add a shell alias in your `.zshrc` or `.bashrc`:
-
-```bash
-alias bloop="bun /absolute/path/to/openclaw/Bloop/index.ts"
-```
-
-Then simply use `bloop` inside any Git repository!
-
----
-
-## Safety & Guardrails
-
-* **Read-Only Actions**: Status, diffs, and AI generation are read-only.
-* **No Auto-Commit**: Bloop will never run `git commit` without showing you the message first and getting your approval.
-* **Branch Protection**: You will be warned about uncommitted files during switch/create branch actions, and branch deletions require explicit confirmation.
+Run `sh scripts/downloads.sh` on an Apple silicon Mac before serving or distributing the site. This creates the macOS beta and cross-platform source archives inside site/downloads. Other hosts generate only the source archive. The Mac build is not notarized. Build from source if macOS blocks the download.

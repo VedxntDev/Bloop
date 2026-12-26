@@ -1,181 +1,173 @@
-import { execSync, spawnSync } from "node:child_process";
-import path from "node:path";
-import fs from "node:fs";
+import { spawnSync } from "node:child_process";
 
-export interface GitStatusInfo {
-  isRepo: boolean;
-  currentBranch: string;
-  staged: string[];
-  unstaged: string[];
-  untracked: string[];
-  ahead: number;
-  behind: number;
+export function safe(s: string) {
+  return JSON.stringify(s)
+    .slice(1, -1)
+    .replace(
+      /[\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g,
+      (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"),
+    );
 }
-
-export interface CommitInfo {
-  hash: string;
-  author: string;
-  date: string;
-  message: string;
+export function parseStatus(raw: string) {
+  const staged: string[] = [],
+    unstaged: string[] = [],
+    untracked: string[] = [],
+    conflicts: string[] = [],
+    renames: { from: string; to: string }[] = [];
+  const records = raw.split("\0");
+  let branch = "",
+    head: string | null = null,
+    upstream: string | null = null,
+    ahead = 0,
+    behind = 0;
+  for (let i = 0; i < records.length; i++) {
+    const row = records[i]!;
+    if (!row) continue;
+    if (row.startsWith("# branch.oid ")) {
+      head = row.slice(13) === "(initial)" ? null : row.slice(13);
+      continue;
+    }
+    if (row.startsWith("# branch.head ")) {
+      branch = row.slice(14);
+      continue;
+    }
+    if (row.startsWith("# branch.upstream ")) {
+      upstream = row.slice(18);
+      continue;
+    }
+    if (row.startsWith("# branch.ab ")) {
+      const parts = row.split(" ");
+      ahead = Number(parts[2]);
+      behind = Math.abs(Number(parts[3]));
+      continue;
+    }
+    if (row.startsWith("# ")) continue;
+    if (row.startsWith("? ")) {
+      untracked.push(row.slice(2));
+      continue;
+    }
+    const count = ({ "1": 8, "2": 9, u: 10 } as Record<string, number>)[
+      row[0]!
+    ];
+    if (!count) throw Error("Unknown Git status record");
+    const path = row.split(" ").slice(count).join(" ");
+    if (!path) throw Error("Invalid Git path");
+    if (row[0] === "2") renames.push({ from: records[++i]!, to: path });
+    if (row[0] === "u") {
+      conflicts.push(path);
+      continue;
+    }
+    if (row[2] !== ".") staged.push(path);
+    if (row[3] !== ".") unstaged.push(path);
+  }
+  return {
+    isRepo: true,
+    currentBranch: branch,
+    head,
+    upstream,
+    ahead,
+    behind,
+    staged,
+    unstaged,
+    untracked,
+    conflicts,
+    renames,
+  };
 }
 
 export class GitService {
-  constructor(private readonly cwd: string = process.cwd()) {}
-
-  private run(args: string[], throwOnError = true): string {
-    const res = spawnSync("git", args, {
-      cwd: this.cwd,
-      encoding: "utf8",
-      env: { ...process.env, LANG: "C" },
-    });
-
-    if (res.status !== 0) {
-      if (throwOnError) {
-        throw new Error(res.stderr || `Git command failed: git ${args.join(" ")}`);
-      }
-      return "";
+  constructor(readonly cwd = process.cwd()) {}
+  run(args: string[], optional = false) {
+    const result = spawnSync(
+      "git",
+      ["--no-optional-locks", "-c", "core.fsmonitor=false", ...args],
+      {
+        cwd: this.cwd,
+        env: {
+          ...process.env,
+          LC_ALL: "C",
+          GIT_NO_LAZY_FETCH: "1",
+          GIT_TERMINAL_PROMPT: "0",
+        },
+        maxBuffer: 32 * 1024 * 1024,
+        timeout: 30000,
+      },
+    );
+    if (result.error) throw result.error;
+    if (
+      args[0] === "rev-parse" &&
+      result.stderr.toString().includes("ambiguous")
+    )
+      throw Error("Ambiguous ref. Use a fully qualified branch or tag.");
+    if (result.status !== 0) {
+      if (optional && result.status === 1) return "";
+      throw Error(result.stderr?.toString().trim() || "Git operation failed");
     }
-
-    return res.stdout.trimEnd();
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
+      .decode(result.stdout)
+      .replace(/\n$/, "");
   }
-
-  isRepository(): boolean {
+  isRepository() {
     try {
-      const res = this.run(["rev-parse", "--is-inside-work-tree"], false);
-      return res === "true";
+      return this.run(["rev-parse", "--is-inside-work-tree"]) === "true";
     } catch {
       return false;
     }
   }
-
-  getCurrentBranch(): string {
-    try {
-      return this.run(["branch", "--show-current"]) || "HEAD (detached)";
-    } catch {
-      return "unknown";
-    }
+  getCurrentBranch() {
+    return this.run(["branch", "--show-current"]) || "(detached)";
   }
-
-  getStatus(): GitStatusInfo {
-    if (!this.isRepository()) {
-      return {
-        isRepo: false,
-        currentBranch: "",
-        staged: [],
-        unstaged: [],
-        untracked: [],
-        ahead: 0,
-        behind: 0,
-      };
-    }
-
-    const branch = this.getCurrentBranch();
-
-    // Check ahead/behind if there's an upstream
-    let ahead = 0;
-    let behind = 0;
-    try {
-      const abRes = this.run(["rev-list", "--left-right", "--count", "HEAD...@{u}"], false);
-      if (abRes) {
-        const parts = abRes.split(/\s+/);
-        if (parts.length === 2) {
-          ahead = parseInt(parts[0] || "0", 10);
-          behind = parseInt(parts[1] || "0", 10);
-        }
-      }
-    } catch {
-      // No upstream branch or no commits yet
-    }
-
-    // Parse git status --porcelain
-    const statusOutput = this.run(["status", "--porcelain"]);
-    const staged: string[] = [];
-    const unstaged: string[] = [];
-    const untracked: string[] = [];
-
-    if (statusOutput) {
-      const lines = statusOutput.split("\n");
-      for (const line of lines) {
-        if (line.length < 4) continue;
-        const x = line[0];
-        const y = line[1];
-        const file = line.slice(3).trim();
-
-        // Staged status (X column)
-        if (x && x !== " " && x !== "?") {
-          staged.push(file);
-        }
-        // Unstaged status (Y column)
-        if (y && y !== " " && y !== "?") {
-          unstaged.push(file);
-        }
-        // Untracked status (??)
-        if (x === "?" && y === "?") {
-          untracked.push(file);
-        }
-      }
-    }
-
-    return {
-      isRepo: true,
-      currentBranch: branch,
-      staged,
-      unstaged,
-      untracked,
-      ahead,
-      behind,
-    };
+  statusRaw() {
+    return this.run([
+      "status",
+      "--porcelain=v2",
+      "-z",
+      "--branch",
+      "--untracked-files=all",
+      "--ignore-submodules=none",
+    ]);
   }
-
-  getStagedDiff(): string {
-    return this.run(["diff", "--cached"]);
+  getStatus() {
+    return parseStatus(this.statusRaw());
   }
-
-  getUnstagedDiff(): string {
-    return this.run(["diff"]);
+  resolve(ref: string) {
+    return this.run([
+      "rev-parse",
+      "--verify",
+      "--end-of-options",
+      ref + "^{commit}",
+    ]);
   }
-
-  getDiffBetween(base: string, target: string): string {
-    // Standard three-dot diff shows changes in target since it diverged from base
-    return this.run(["diff", `${base}...${target}`]);
+  getStagedDiff() {
+    return this.run(["diff", "--cached", "--no-ext-diff", "--no-textconv"]);
   }
-
-  getCommitsBetween(base: string, target: string): CommitInfo[] {
-    const format = "%h|%an|%ar|%s";
-    const logOutput = this.run(["log", `${base}..${target}`, `--pretty=format:${format}`], false);
-    
-    if (!logOutput) return [];
-
-    return logOutput.split("\n").map((line) => {
-      const [hash = "", author = "", date = "", message = ""] = line.split("|");
-      return { hash, author, date, message };
-    });
+  getUnstagedDiff() {
+    return this.run(["diff", "--no-ext-diff", "--no-textconv"]);
   }
-
-  getBranches(): string[] {
-    const output = this.run(["branch", "--format=%(refname:short)"]);
-    return output ? output.split("\n").map((b) => b.trim()) : [];
+  getBranches() {
+    return this.run(["branch", "--format=%(refname:short)"])
+      .split("\n")
+      .filter(Boolean);
   }
-
-  createBranch(name: string): string {
-    return this.run(["checkout", "-b", name]);
+  createBranch(name: string) {
+    return this.run(["switch", "-c", name]);
   }
-
-  switchBranch(name: string): string {
-    return this.run(["checkout", name]);
+  switchBranch(name: string) {
+    return this.run(["switch", "--", name]);
   }
-
-  deleteBranch(name: string, force = false): string {
-    const flag = force ? "-D" : "-d";
-    return this.run(["branch", flag, name]);
+  deleteBranch(name: string, force = false) {
+    return this.run(["branch", force ? "-D" : "-d", "--", name]);
   }
-
-  commit(message: string): string {
+  commit(message: string) {
     return this.run(["commit", "-m", message]);
   }
-
-  hasUncommittedChanges(): boolean {
-    const status = this.getStatus();
-    return status.staged.length > 0 || status.unstaged.length > 0;
+  hasUncommittedChanges() {
+    const s = this.getStatus();
+    return !!(
+      s.staged.length +
+      s.unstaged.length +
+      s.untracked.length +
+      s.conflicts.length
+    );
   }
 }

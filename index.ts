@@ -1,127 +1,123 @@
 #!/usr/bin/env bun
-
 import { Command } from "commander";
 import { select, isCancel } from "@clack/prompts";
-import { printBanner, logger } from "./src/utils/terminal.ts";
-import { commitCommand } from "./src/commands/commit.ts";
-import { statusCommand } from "./src/commands/status.ts";
-import { branchCommand } from "./src/commands/branch.ts";
-import { prCommand } from "./src/commands/pr.ts";
-import { changelogCommand } from "./src/commands/changelog.ts";
-import chalk from "chalk";
-
-const program = new Command();
-
-program
+import { GitService, safe } from "./src/git/git.service";
+import { inspect, terminal, type Options } from "./src/commands/status";
+import { markdown } from "./src/commands/pr";
+import { changelog } from "./src/commands/changelog";
+import { branchCommand } from "./src/commands/branch";
+import { commitCommand } from "./src/commands/commit";
+import { save } from "./src/commands/export";
+import pkg from "./package.json";
+const g = new GitService();
+function check(o: Options = {}) {
+  if (o.json && o.format) throw Error("Select one output format");
+  if (o.format && !["terminal", "json", "md"].includes(o.format))
+    throw Error("Expected terminal, json or md");
+  const s = inspect(g, o);
+  console.log(
+    o.json || o.format === "json"
+      ? JSON.stringify(s)
+      : o.format === "md"
+        ? markdown(s)
+        : terminal(s, o.explain),
+  );
+  if (s.violations.length) process.exitCode = 1;
+}
+function interactive() {
+  if (!process.stdin.isTTY || !process.stdout.isTTY)
+    throw Error("Interactive terminal required");
+}
+const cli = new Command()
   .name("bloop")
-  .description("Bloop - An intelligent AI-powered Git helper assistant")
-  .version("1.0.0");
-
-program
+  .version(pkg.version)
+  .description("Inspect Git changes before review")
+  .exitOverride();
+cli
+  .command("check", { isDefault: true })
+  .description("Compare local and committed changes")
+  .option("--base <ref>")
+  .option("--json")
+  .option("--format <format>")
+  .option("--policy <file>")
+  .option("--explain")
+  .action(check);
+cli
   .command("status")
-  .description("Provide an intelligent, AI-powered summary of the repository status")
-  .action(async () => {
-    printBanner();
-    await statusCommand();
+  .option("--json")
+  .option("--explain")
+  .action((o) => check({ ...o, local: true }));
+cli
+  .command("pr [base]")
+  .option("--base <ref>")
+  .option("--save")
+  .action(async (base, o) => {
+    const s = inspect(g, { base: o.base ?? base });
+    let output = markdown(s);
+    for (const path of [
+      ".github/pull_request_template.md",
+      ".github/PULL_REQUEST_TEMPLATE.md",
+      "PULL_REQUEST_TEMPLATE.md",
+      "docs/pull_request_template.md",
+    ]) {
+      if (g.run(["ls-tree", s.head!, "--", path]).startsWith("100644 blob")) {
+        output +=
+          "\n\n" +
+          g
+            .run(["show", s.head + ":" + path])
+            .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "");
+        break;
+      }
+    }
+    console.log(output);
+    if (s.violations.length) process.exitCode = 1;
+    if (o.save) await save("PR_DESCRIPTION.md", output);
   });
-
-program
+cli
   .command("commit")
-  .description("Analyze changes and suggest a Conventional Commit message with approval flow")
+  .option("--ai", "Preview an optional OpenRouter request")
+  .action(async (o) => {
+    interactive();
+    await commitCommand(g, o.ai);
+  });
+cli.command("branch").action(async () => {
+  interactive();
+  await branchCommand();
+});
+cli
+  .command("changelog [range]")
+  .option("--save")
+  .action(async (range, o) => {
+    const output = changelog(g, range);
+    console.log(output);
+    if (o.save) await save("CHANGELOG.md", output);
+  });
+cli
+  .command("menu")
+  .aliases(["hi", "hello"])
   .action(async () => {
-    printBanner();
-    await commitCommand();
+    interactive();
+    const value = await select({
+      message: "Bloop",
+      options: ["check", "status", "commit", "branch", "pr", "changelog"].map(
+        (value) => ({ value, label: value }),
+      ),
+    });
+    if (!isCancel(value)) await cli.parseAsync([value], { from: "user" });
   });
-
-program
-  .command("branch")
-  .description("Assist with branch operations (list, create, switch, delete, compare) safely")
-  .action(async () => {
-    printBanner();
-    await branchCommand();
-  });
-
-program
-  .command("pr")
-  .argument("[base]", "Base branch to compare against (e.g. main)")
-  .description("Compare with a base branch and generate a structured Pull Request description")
-  .action(async (base) => {
-    printBanner();
-    await prCommand(base);
-  });
-
-program
-  .command("changelog")
-  .argument("[range]", "Commit range (e.g. v1.0.0..HEAD or commit1..commit2)")
-  .description("Generate a categorized Markdown changelog between two Git references")
-  .action(async (range) => {
-    printBanner();
-    await changelogCommand(range);
-  });
-
-async function runMenu() {
-  printBanner();
-  
-  const choice = await select({
-    message: "Welcome to Bloop! Choose a command to run:",
-    options: [
-      { value: "status", label: "Status Summary", hint: "Show files & AI repo summary" },
-      { value: "commit", label: "Commit Suggestions", hint: "Stage & generate commit message" },
-      { value: "branch", label: "Branch Workflows", hint: "Create, switch, delete, compare branches" },
-      { value: "pr", label: "Pull Request Summary", hint: "Generate a PR description" },
-      { value: "changelog", label: "Changelog Generation", hint: "Create release notes from Git log" },
-      { value: "exit", label: "Exit Bloop" },
-    ],
-  });
-
-  if (isCancel(choice) || choice === "exit") {
-    console.log(chalk.dim("\nGoodbye!\n"));
-    process.exit(0);
-  }
-
-  switch (choice) {
-    case "status":
-      await statusCommand();
-      break;
-    case "commit":
-      await commitCommand();
-      break;
-    case "branch":
-      await branchCommand();
-      break;
-    case "pr":
-      await prCommand();
-      break;
-    case "changelog":
-      await changelogCommand();
-      break;
+try {
+  if (
+    process.argv.length === 2 &&
+    !g.run(["symbolic-ref", "-q", "refs/remotes/origin/HEAD"], true)
+  )
+    check({ local: true });
+  else await cli.parseAsync();
+} catch (e: any) {
+  if (e.exitCode !== 0) {
+    process.exitCode = 2;
+    const error = safe(e.message ?? String(e));
+    if (!e.code?.startsWith?.("commander.")) console.error(error);
+    if (process.argv.includes("--json") || process.argv.includes("json"))
+      console.log(JSON.stringify({ schema: 1, complete: false, error }));
   }
 }
-
-program
-  .command("hi")
-  .description("Start Bloop directly in interactive menu mode")
-  .action(async () => {
-    await runMenu();
-  });
-
-program
-  .command("hello")
-  .description("Start Bloop directly in interactive menu mode")
-  .action(async () => {
-    await runMenu();
-  });
-
-program
-  .command("menu")
-  .description("Start Bloop directly in interactive menu mode")
-  .action(async () => {
-    await runMenu();
-  });
-
-// Default action: If no command is provided, show the interactive menu
-program.action(async () => {
-  await runMenu();
-});
-
-await program.parseAsync(process.argv);

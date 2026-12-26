@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "rules": {
+    "requireBase": true,
+    "rejectPartial": true,
+    "rejectOverlap": true,
+    "rejectUntrackedTests": true,
+    "maxFiles": 80,
+    "blockedPrefixes": [".env.local", "credentials/"],
+    "blockUntrackedPatterns": [".env", ".env.*", "*.pem"]
+  }
+}

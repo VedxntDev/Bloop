@@ -1,0 +1,743 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Bloop Git: Local Git Preflight Before You Push</title>
+    <meta
+      name="description"
+      content="Bloop is a local Git CLI that shows which changes your pull request will miss."
+    />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body id="top">
+    <header class="site-header" id="site-header">
+      <div class="header-inner">
+        <a class="brand-link" href="#top">
+          <img class="brand-mark" src="favicon.svg" alt="" />
+          <span>Bloop Git</span>
+        </a>
+        <button
+          class="nav-toggle"
+          id="nav-toggle"
+          type="button"
+          aria-expanded="false"
+          aria-controls="site-nav"
+        >
+          Menu
+        </button>
+        <nav class="site-nav" id="site-nav" aria-label="Primary">
+          <a href="#playground">Playground</a>
+          <a href="#commands">Commands</a>
+          <a href="#docs">Docs</a>
+          <a href="report.html">Team report</a>
+          <a href="#top">Download</a>
+        </nav>
+      </div>
+    </header>
+
+    <main class="page-shell">
+      <section class="hero-section">
+        <div class="hero-header">
+          <canvas id="sky" aria-hidden="true"></canvas>
+          <h1 class="hero-title">
+            Catch what you <span>forgot to commit.</span>
+          </h1>
+          <p class="hero-lead">
+            Bloop is a local Git CLI that shows which changes your pull request
+            will miss.
+          </p>
+          <div class="get">
+            <a
+              class="download"
+              href="downloads/bloop-mac.zip"
+              download
+              id="download"
+              ><svg
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                aria-hidden="true"
+              >
+                <path d="M12 2v13m-5-5 5 5 5-5M3 15v6h18v-6" /></svg
+              ><span>Download for Mac</span></a
+            >
+            <select id="platform" aria-label="Select your platform">
+              <option value="mac">Apple silicon</option>
+              <option value="source">Linux / Intel Mac</option>
+              <option value="windows">Windows</option>
+            </select>
+          </div>
+          <p class="first-run" id="guide">
+            Unzip in Downloads. Run this inside your Git repo.
+          </p>
+          <button id="copy-start" type="button" title="Copy command">
+            <code>~/Downloads/bloop-mac/bloop status</code
+            ><svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              aria-hidden="true"
+            >
+              <rect x="8" y="8" width="13" height="13" rx="2" />
+              <path d="M15 5V3H3v12h2" />
+            </svg>
+          </button>
+          <span id="notice" role="status"></span>
+          <button
+            id="motion"
+            aria-label="Pause animation"
+            title="Pause animation"
+          >
+            Ⅱ
+          </button>
+        </div>
+
+        <div
+          id="playground"
+          class="playground-stage"
+          aria-label="Interactive simulated Git scope playground"
+        >
+          <div class="playground-toolbar">
+            <div class="playground-caption">
+              Try Bloop in a sample repo
+              <span id="sim-branch-caption">feature/expiry vs origin/main</span>
+            </div>
+            <div
+              class="segmented-control"
+              role="tablist"
+              aria-label="Simulation scenarios"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected="true"
+                data-scenario="partial"
+              >
+                Partial staging &amp; test
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected="false"
+                data-scenario="policy"
+              >
+                Policy violation
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected="false"
+                data-scenario="missing-base"
+              >
+                Missing base ref
+              </button>
+            </div>
+          </div>
+
+          <div class="playground-grid">
+            <div class="repo-panel">
+              <div class="panel-header-row">
+                <h2 class="panel-title">Working tree state</h2>
+                <div
+                  class="segmented-control"
+                  role="group"
+                  aria-label="Commit progression"
+                >
+                  <button
+                    type="button"
+                    id="preset-before"
+                    aria-pressed="true"
+                    data-step="before"
+                  >
+                    Before commit
+                  </button>
+                  <button
+                    type="button"
+                    id="preset-after"
+                    aria-pressed="false"
+                    data-step="after"
+                  >
+                    After commit
+                  </button>
+                </div>
+              </div>
+
+              <div class="repo-meta-line" id="sim-repo-meta">
+                HEAD 3ac71d2 | merge-base origin/main 19f04a1
+              </div>
+
+              <div class="bucket-list">
+                <div class="bucket-group">
+                  <div class="bucket-header">
+                    <span class="bucket-name"
+                      >Committed PR scope (merge-base..HEAD)</span
+                    >
+                    <span class="bucket-visibility">Visible to reviewer</span>
+                  </div>
+                  <ul class="file-rows" id="bucket-committed"></ul>
+                </div>
+
+                <div class="bucket-group">
+                  <div class="bucket-header">
+                    <span class="bucket-name">Staged index (HEAD..index)</span>
+                    <span class="bucket-visibility">Next commit only</span>
+                  </div>
+                  <ul class="file-rows" id="bucket-staged"></ul>
+                </div>
+
+                <div class="bucket-group">
+                  <div class="bucket-header">
+                    <span class="bucket-name"
+                      >Working tree &amp; untracked</span
+                    >
+                    <span class="bucket-visibility">Local machine only</span>
+                  </div>
+                  <ul class="file-rows" id="bucket-local"></ul>
+                </div>
+              </div>
+
+              <p class="scenario-summary" id="sim-summary"></p>
+            </div>
+
+            <div class="terminal-panel">
+              <div class="terminal-controls">
+                <div
+                  class="segmented-control terminal-tabs"
+                  role="tablist"
+                  aria-label="CLI output format"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected="true"
+                    data-mode="check"
+                  >
+                    check
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected="false"
+                    data-mode="explain"
+                  >
+                    --explain
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected="false"
+                    data-mode="md"
+                  >
+                    --format md
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected="false"
+                    data-mode="json"
+                  >
+                    --json
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected="false"
+                    data-mode="policy"
+                  >
+                    --policy
+                  </button>
+                </div>
+              </div>
+
+              <div class="command-bar">
+                <code class="command-prompt" id="sim-command"
+                  >$ bloop check --base origin/main</code
+                >
+                <button type="button" class="copy-btn" id="copy-sim-cmd">
+                  Copy
+                </button>
+              </div>
+
+              <pre
+                class="terminal-output"
+                id="sim-output"
+                aria-live="polite"
+              ></pre>
+
+              <div class="terminal-footer">
+                <span>Simulated output for demonstration</span>
+                <span class="exit-readout"
+                  >Exit code: <strong id="sim-exit-code">0</strong></span
+                >
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="content-section" aria-labelledby="scope-heading">
+        <div class="section-header">
+          <h2 id="scope-heading" class="section-title">
+            What makes it into your PR?
+          </h2>
+          <p class="section-lead">
+            Coding agents and multi-terminal edits leave changes split across
+            commits, the staging index, and untracked files. Bloop keeps those
+            layers distinct without touching your working tree.
+          </p>
+        </div>
+
+        <div class="scope-architecture">
+          <div class="scope-diagram-box">
+            <svg
+              class="scope-diagram-svg"
+              viewBox="0 0 540 300"
+              fill="none"
+              xmlns="http://www.w3.org/2000/svg"
+              role="img"
+              aria-label="Diagram comparing committed PR scope, staged index, and working tree"
+            >
+              <rect width="540" height="300" rx="10" fill="#F6F7F5" />
+              <rect
+                x="20"
+                y="24"
+                width="500"
+                height="72"
+                rx="8"
+                fill="#FFFFFF"
+                stroke="#15803D"
+                stroke-width="1.5"
+              />
+              <text
+                x="38"
+                y="52"
+                fill="#111315"
+                font-family="Space Grotesk, sans-serif"
+                font-size="16"
+                font-weight="700"
+              >
+                Committed scope (merge-base..HEAD)
+              </text>
+              <text
+                x="38"
+                y="76"
+                fill="#4B525C"
+                font-family="JetBrains Mono, monospace"
+                font-size="13"
+              >
+                Exported in --format md and PR checks
+              </text>
+
+              <rect
+                x="20"
+                y="114"
+                width="500"
+                height="72"
+                rx="8"
+                fill="#FFFFFF"
+                stroke="#0046E5"
+                stroke-width="1.5"
+              />
+              <text
+                x="38"
+                y="142"
+                fill="#111315"
+                font-family="Space Grotesk, sans-serif"
+                font-size="16"
+                font-weight="700"
+              >
+                Staged index (HEAD..index)
+              </text>
+              <text
+                x="38"
+                y="166"
+                fill="#4B525C"
+                font-family="JetBrains Mono, monospace"
+                font-size="13"
+              >
+                Flagged when overlapping files already in HEAD
+              </text>
+
+              <rect
+                x="20"
+                y="204"
+                width="500"
+                height="72"
+                rx="8"
+                fill="#FFFFFF"
+                stroke="#B45309"
+                stroke-width="1.5"
+              />
+              <text
+                x="38"
+                y="232"
+                fill="#111315"
+                font-family="Space Grotesk, sans-serif"
+                font-size="16"
+                font-weight="700"
+              >
+                Working tree &amp; untracked files
+              </text>
+              <text
+                x="38"
+                y="256"
+                fill="#4B525C"
+                font-family="JetBrains Mono, monospace"
+                font-size="13"
+              >
+                Excluded from reviewer Markdown by default
+              </text>
+            </svg>
+          </div>
+
+          <div class="scope-points">
+            <div class="scope-point">
+              <h3>Offline by default, zero Git writes</h3>
+              <p>
+                Running check commands makes zero network requests, skips
+                optional lock refreshes, and leaves every staged hunk and
+                untracked file untouched.
+              </p>
+            </div>
+            <div class="scope-point">
+              <h3>Reproducible with standard Git</h3>
+              <p>
+                Add --explain to pair every notice with the exact Git command
+                behind it, so any contributor or reviewer can verify the output
+                locally.
+              </p>
+            </div>
+            <div class="scope-point">
+              <h3>Safe reviewer handoffs</h3>
+              <p>
+                The Markdown export publishes only committed changes and
+                explicitly marks test validation as unknown unless a clean
+                revision run was recorded.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section
+        id="commands"
+        class="content-section"
+        aria-labelledby="commands-heading"
+      >
+        <div class="section-header">
+          <h2 id="commands-heading" class="section-title">
+            Take the check to your terminal
+          </h2>
+          <p class="section-lead">
+            Pick a command to see how it works on your branch.
+          </p>
+        </div>
+
+        <div class="command-explorer">
+          <div class="command-nav" role="tablist" aria-label="CLI commands">
+            <button
+              type="button"
+              role="tab"
+              aria-selected="true"
+              data-cmd="check"
+            >
+              <span class="command-nav-name">bloop check</span>
+              <span class="command-nav-hint">Read-only PR scope preflight</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected="false"
+              data-cmd="status"
+            >
+              <span class="command-nav-name">bloop status</span>
+              <span class="command-nav-hint"
+                >Local state and next-step advice</span
+              >
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected="false"
+              data-cmd="commit"
+            >
+              <span class="command-nav-name">bloop commit</span>
+              <span class="command-nav-hint"
+                >Staged preview and commit approval</span
+              >
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected="false"
+              data-cmd="pr"
+            >
+              <span class="command-nav-name">bloop pr</span>
+              <span class="command-nav-hint"
+                >Committed diff PR description</span
+              >
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected="false"
+              data-cmd="branch"
+            >
+              <span class="command-nav-name">bloop branch</span>
+              <span class="command-nav-hint"
+                >Safe branch switch, delete, compare</span
+              >
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected="false"
+              data-cmd="changelog"
+            >
+              <span class="command-nav-name">bloop changelog</span>
+              <span class="command-nav-hint">Tag-range release notes</span>
+            </button>
+          </div>
+
+          <div
+            class="command-detail"
+            id="command-detail-panel"
+            aria-live="polite"
+          >
+            <h3 id="cmd-detail-title">bloop check --base origin/main</h3>
+            <p id="cmd-detail-desc">
+              Inspects committed PR scope from the merge base to HEAD alongside
+              staged index and working-tree files. Never modifies Git state or
+              requires a model key.
+            </p>
+            <pre class="code-block" id="cmd-detail-example"></pre>
+            <div class="flag-table-wrap">
+              <table class="spec-table" id="cmd-detail-table">
+                <thead>
+                  <tr>
+                    <th>Option / Argument</th>
+                    <th>Behavior</th>
+                  </tr>
+                </thead>
+                <tbody id="cmd-detail-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="docs" class="content-section" aria-labelledby="docs-heading">
+        <div class="section-header">
+          <h2 id="docs-heading" class="section-title">
+            Policies, machine JSON, and trust boundaries
+          </h2>
+          <p class="section-lead">
+            Integrate bloop check into local habits, coding agent completion
+            steps, or CI checks using versioned JSON output and deterministic
+            exit codes.
+          </p>
+        </div>
+
+        <div class="docs-split">
+          <div class="docs-panel">
+            <h3>Exit code contract</h3>
+            <p>
+              Scripts and coding agents can rely on three exit codes.
+              Diagnostics go to stderr when emitting structured JSON.
+            </p>
+            <div class="flag-table-wrap">
+              <table class="spec-table">
+                <thead>
+                  <tr>
+                    <th>Code</th>
+                    <th>State</th>
+                    <th>Meaning</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><span class="status-cell status-0">0</span></td>
+                    <td>Complete</td>
+                    <td>
+                      Analysis finished with no policy failures. Informational
+                      local leftovers alone still return 0.
+                    </td>
+                  </tr>
+                  <tr>
+                    <td><span class="status-cell status-1">1</span></td>
+                    <td>Policy failed</td>
+                    <td>
+                      One or more rules passed via --policy &lt;file&gt; failed
+                      during evaluation.
+                    </td>
+                  </tr>
+                  <tr>
+                    <td><span class="status-cell status-2">2</span></td>
+                    <td>Incomplete</td>
+                    <td>
+                      Missing or ambiguous --base ref, invalid policy file,
+                      shallow history gap, or Git error.
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <h3 style="margin-top: 28px">Verification and privacy rules</h3>
+            <ul class="docs-list">
+              <li>
+                <strong>No inferred test passes:</strong> Changing a test
+                filename only reports that a test file changed; validation stays
+                unknown unless explicitly recorded for clean HEAD.
+              </li>
+              <li>
+                <strong>Private paths stay local:</strong> Reviewer Markdown
+                output via --format md exports committed files only and omits
+                untracked or unstaged paths.
+              </li>
+              <li>
+                <strong>Explicit AI boundaries:</strong> Optional AI workflows
+                (status, commit, pr, changelog) require your own OpenRouter
+                configuration and never execute automatically during check.
+              </li>
+            </ul>
+          </div>
+
+          <div class="docs-panel">
+            <h3>Declarative --policy &lt;file&gt; rules</h3>
+            <p>
+              Pass a local JSON policy file to enforce deterministic repository
+              checks offline. Policy files are parsed strictly as data and can
+              never execute shell commands.
+            </p>
+            <pre class="code-block">
+{
+  "version": 1,
+  "rules": {
+    "failOnPartialStaging": true,
+    "warnOnUntrackedTests": true,
+    "blockUntrackedPatterns": [
+      ".env",
+      ".env.*",
+      "*.pem"
+    ],
+    "requireExplicitBase": true
+  }
+}</pre
+            >
+            <p>Run against any comparison ref:</p>
+            <pre class="code-block">
+bloop check --base origin/main --policy .bloop.policy.json</pre
+            >
+          </div>
+        </div>
+      </section>
+
+      <section
+        id="install"
+        class="content-section"
+        aria-labelledby="install-heading"
+      >
+        <div class="section-header">
+          <h2 id="install-heading" class="section-title">
+            Build and run from source
+          </h2>
+          <p class="section-lead">
+            The Apple silicon beta is not notarized. If macOS blocks it, build
+            locally. Download the
+            <a href="downloads/bloop-source.zip" download>beta source</a>, unzip
+            it and open bloop-source in your terminal. You need Git and
+            <a href="https://bun.sh">Bun</a>.
+          </p>
+        </div>
+
+        <div class="install-grid">
+          <div class="install-steps">
+            <div class="install-step">
+              <h3>Build the CLI</h3>
+              <p>
+                Requires Bun and Git installed locally. Run both commands from
+                the repository root:
+              </p>
+              <pre class="code-block">
+bun install --frozen-lockfile
+bun run build</pre
+              >
+            </div>
+
+            <div class="install-step">
+              <h3>Run your first read-only preflight check</h3>
+              <p>
+                Verify what a reviewer sees on your current branch against
+                origin/main:
+              </p>
+              <pre class="code-block">
+./dist/bloop check --base origin/main
+./dist/bloop check --base origin/main --explain</pre
+              >
+            </div>
+
+            <div class="install-step">
+              <h3>Optional AI provider setup</h3>
+              <p>
+                Preflight checks work offline without any API key. Use
+                OpenRouter for an optional commit title. Review the list of
+                filenames before sending.
+              </p>
+              <pre class="code-block">
+export OPENROUTER_API_KEY="your_key_here"
+export OPENROUTER_DEFAULT_MODEL="google/gemini-2.5-flash"
+./dist/bloop commit --ai</pre
+              >
+            </div>
+          </div>
+
+          <aside class="install-aside">
+            <h3>Start with local changes</h3>
+            <p>
+              No origin/main yet? Inspect the working tree without a comparison
+              branch.
+            </p>
+            <pre class="code-block">./dist/bloop status --explain</pre>
+            <p>
+              Git reads cached references. Fetch changes yourself if you need a
+              newer comparison.
+            </p>
+            <p>
+              Keep JSON local. Use Markdown when you want to share only
+              committed filenames with a reviewer.
+            </p>
+          </aside>
+        </div>
+      </section>
+
+      <footer class="site-footer">
+        <span>Bloop Git: Local Git preflight and workflow CLI</span>
+        <div class="footer-links">
+          <a href="#playground">Playground</a>
+          <a href="#commands">Commands</a>
+          <a href="#docs">Docs</a>
+          <a href="report.html">Team report</a>
+          <a href="#install">Source install</a>
+        </div>
+      </footer>
+    </main>
+
+    <script src="./sky.js"></script>
+    <script src="./app.js"></script>
+  </body>
+</html>

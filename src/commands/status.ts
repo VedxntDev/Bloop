@@ -1,84 +1,233 @@
-import { generateText } from "ai";
-import { GitService } from "../git/git.service.ts";
-import { getAgentModel } from "../ai/ai.config.ts";
-import { renderMarkdown, logger } from "../utils/terminal.ts";
-import { spinner } from "@clack/prompts";
-import chalk from "chalk";
-
-export async function statusCommand() {
-  const git = new GitService();
-
-  if (!git.isRepository()) {
-    logger.error("The current directory is not a Git repository.");
-    return;
+import { GitService, parseStatus, safe } from "../git/git.service";
+import { readFileSync } from "node:fs";
+import { matchesGlob } from "node:path";
+import { z } from "zod";
+const policy = z
+  .object({
+    version: z.literal(1),
+    rules: z
+      .object({
+        failOnPartialStaging: z.boolean().optional(),
+        warnOnUntrackedTests: z.boolean().optional(),
+        blockUntrackedPatterns: z
+          .array(z.string().min(1).max(128))
+          .max(50)
+          .optional(),
+        requireExplicitBase: z.boolean().optional(),
+        rejectPartial: z.boolean().optional(),
+        rejectOverlap: z.boolean().optional(),
+        rejectUntrackedTests: z.boolean().optional(),
+        requireClean: z.boolean().optional(),
+        maxFiles: z.number().int().nonnegative().optional(),
+        requireBase: z.boolean().optional(),
+        rejectBehind: z.boolean().optional(),
+        blockedPrefixes: z.array(z.string().min(1)).optional(),
+      })
+      .strict(),
+  })
+  .strict();
+export type Options = {
+  base?: string;
+  policy?: string;
+  json?: boolean;
+  format?: string;
+  explain?: boolean;
+  local?: boolean;
+};
+export function inspect(
+  g: GitService,
+  o: Options = {},
+  retry = true,
+): Snapshot {
+  const rules = policy.parse(
+    o.policy
+      ? JSON.parse(readFileSync(o.policy, "utf8"))
+      : { version: 1, rules: {} },
+  ).rules;
+  const raw = g.statusRaw(),
+    s = parseStatus(raw);
+  const ref = o.local
+    ? undefined
+    : (o.base ??
+      (g.run(["symbolic-ref", "-q", "refs/remotes/origin/HEAD"], true) ||
+        undefined));
+  let base: string | null = null,
+    mergeBase: string | null = null,
+    committed: string[] = [];
+  if (!ref && !o.local)
+    throw Error(
+      "No cached origin/HEAD. Use --base <ref> or bloop status for local scope.",
+    );
+  if (ref) {
+    if (!s.head)
+      throw Error("No commits yet. Run bloop status for local scope.");
+    base = g.resolve(ref);
+    if (g.run(["rev-parse", "--is-shallow-repository"]) === "true")
+      throw Error("Shallow checkout. Supply full history before comparing.");
+    mergeBase = g.run(["merge-base", "--all", base, s.head], true);
+    if (!mergeBase || mergeBase.includes("\n"))
+      throw Error("No unique merge base. Check the comparison history.");
+    committed = g
+      .run([
+        "diff",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-renames",
+        "--ignore-submodules=none",
+        "--name-only",
+        "-z",
+        mergeBase,
+        s.head,
+        "--",
+      ])
+      .split("\0")
+      .filter(Boolean);
   }
-
-  const status = git.getStatus();
-
-  console.log(chalk.bold.cyan(`\n📦 Git Status (Branch: ${status.currentBranch})`));
-  
-  if (status.ahead > 0 || status.behind > 0) {
-    let syncStr = "Status: ";
-    if (status.ahead > 0) syncStr += chalk.green(`ahead of upstream by ${status.ahead} commit(s) `);
-    if (status.behind > 0) syncStr += chalk.red(`behind upstream by ${status.behind} commit(s)`);
-    console.log(syncStr);
+  if (raw !== g.statusRaw() || (ref && g.resolve(ref) !== base)) {
+    if (retry) return inspect(g, o, false) as Snapshot;
+    throw Error("Repository changed during inspection. Retry.");
   }
-
-  console.log();
-
-  if (status.staged.length > 0) {
-    console.log(chalk.green("Staged changes (ready to commit):"));
-    status.staged.forEach((f) => console.log(chalk.green(`  ✓  ${f}`)));
-    console.log();
+  const staged = new Set(s.staged),
+    partial = s.unstaged.filter((p) => staged.has(p));
+  const violations: string[] = [];
+  const overlap = committed.filter((path) => staged.has(path));
+  const untrackedTests = s.untracked.filter((path) =>
+    /(^|\/)(__tests__|tests?)\/|\.(test|spec)\./.test(path),
+  );
+  const blocked = s.untracked.filter((p) =>
+    rules.blockUntrackedPatterns?.some((pattern) =>
+      matchesGlob(p.split("/").pop()!, pattern),
+    ),
+  );
+  if (blocked.length) violations.push("Blocked untracked filename");
+  if (rules.requireExplicitBase && !o.base)
+    violations.push("Explicit base required");
+  if (rules.failOnPartialStaging && (partial.length || overlap.length))
+    violations.push("Changes split across Git scopes");
+  if (rules.rejectPartial && partial.length)
+    violations.push("Partially staged paths");
+  if (rules.rejectOverlap && overlap.length)
+    violations.push("Staged changes overlap committed paths");
+  if (rules.rejectUntrackedTests && untrackedTests.length)
+    violations.push("Untracked tests");
+  if (s.conflicts.length) violations.push("Resolve merge conflicts");
+  if (
+    rules.requireClean &&
+    s.staged.length + s.unstaged.length + s.untracked.length
+  )
+    violations.push("Clean working tree required");
+  if (rules.requireBase && !base) violations.push("Comparison base required");
+  if (rules.rejectBehind && s.behind) violations.push("Behind cached upstream");
+  if (
+    (rules.failOnPartialStaging ||
+      rules.rejectOverlap ||
+      rules.maxFiles !== undefined ||
+      rules.blockedPrefixes) &&
+    !base
+  )
+    throw Error("This policy requires --base");
+  if (rules.maxFiles !== undefined && committed.length > rules.maxFiles)
+    violations.push("Changed file limit exceeded");
+  if (
+    committed.some((p) =>
+      rules.blockedPrefixes?.some((prefix) => p.startsWith(prefix)),
+    )
+  )
+    violations.push("Restricted path changed");
+  const checks = [
+    ...overlap.map((path) => ({ id: "scope.overlap", level: "notice", path })),
+    ...partial.map((path) => ({ id: "scope.partial", level: "notice", path })),
+    ...untrackedTests.map((path) => ({
+      id: "scope.untracked-test",
+      level: rules.warnOnUntrackedTests ? "warning" : "notice",
+      path,
+    })),
+    ...blocked.map((path) => ({
+      id: "policy.blocked-untracked",
+      level: "error",
+      path,
+    })),
+  ];
+  return {
+    schema: 1,
+    ...s,
+    checks,
+    base,
+    mergeBase,
+    committed,
+    overlap,
+    untrackedTests,
+    partial,
+    violations,
+    validation: { state: "unknown" },
+    complete: true,
+  };
+}
+export type Snapshot = ReturnType<typeof parseStatus> & {
+  schema: number;
+  checks: { id: string; level: string; path: string }[];
+  base: string | null;
+  mergeBase: string | null;
+  committed: string[];
+  overlap: string[];
+  untrackedTests: string[];
+  partial: string[];
+  violations: string[];
+  validation: { state: string };
+  complete: boolean;
+};
+export function terminal(s: Snapshot, explain = false) {
+  const out = [
+    "Bloop / " +
+      safe(s.currentBranch) +
+      "  " +
+      (s.head?.slice(0, 10) ?? "unborn"),
+    s.upstream
+      ? "Cached " +
+        safe(s.upstream) +
+        "  " +
+        s.ahead +
+        " ahead, " +
+        s.behind +
+        " behind"
+      : "Upstream unknown",
+  ];
+  function group(label: string, paths: string[]) {
+    out.push(
+      label + " (" + paths.length + ")",
+      ...paths.slice(0, 20).map((p) => "  " + safe(p)),
+    );
+    if (paths.length > 20) out.push("  ... use --json for all paths");
   }
-
-  if (status.unstaged.length > 0) {
-    console.log(chalk.yellow("Unstaged changes (not staged for commit):"));
-    status.unstaged.forEach((f) => console.log(chalk.yellow(`  ⚠  ${f}`)));
-    console.log();
-  }
-
-  if (status.untracked.length > 0) {
-    console.log(chalk.dim("Untracked files:"));
-    status.untracked.forEach((f) => console.log(chalk.dim(`  ?  ${f}`)));
-    console.log();
-  }
-
-  if (status.staged.length === 0 && status.unstaged.length === 0 && status.untracked.length === 0) {
-    console.log(chalk.green("✨ Clean working directory. Nothing to commit."));
-    console.log();
-  }
-
-  // AI intelligent status analysis
-  const s = spinner();
-  s.start("Bloop is analyzing repository state...");
-
-  try {
-    const model = getAgentModel();
-    const prompt = `
-You are Bloop, a helpful and developer-friendly AI Git CLI assistant.
-Analyze the current Git repository state:
-- Branch: ${status.currentBranch}
-- Staged files: ${status.staged.join(", ") || "none"}
-- Unstaged files: ${status.unstaged.join(", ") || "none"}
-- Untracked files: ${status.untracked.join(", ") || "none"}
-- Commits ahead of upstream: ${status.ahead}
-- Commits behind upstream: ${status.behind}
-
-Provide a short, developer-friendly summary (2-3 sentences max) of the current status, and give a quick tip on what they should do next (e.g. recommend "bloop commit" if they have staged changes, suggest committing unstaged files, or pushing if they are ahead).
-Keep it conversational, professional, and concise. Do not mention HTML or markdown tags in your response except basic markdown backticks for commands.
-`;
-
-    const { text } = await generateText({
-      model,
-      prompt,
-    });
-
-    s.stop("Repository analysis complete:");
-    console.log(renderMarkdown(text));
-    console.log();
-  } catch (error: any) {
-    s.stop("Repository analysis failed");
-    logger.dim(`Note: AI summary unavailable (${error.message || error})`);
-  }
+  if (s.base)
+    group("Committed since " + s.mergeBase!.slice(0, 10), s.committed);
+  else out.push("Local scope only. Use check --base <ref> for PR scope.");
+  group("Staged", s.staged);
+  group("Unstaged", s.unstaged);
+  group("Untracked", s.untracked);
+  if (s.overlap.length) group("Committed and staged again", s.overlap);
+  if (s.untrackedTests.length)
+    group("Possible untracked tests", s.untrackedTests);
+  if (s.partial.length) group("Partially staged", s.partial);
+  if (s.conflicts.length) group("Conflicts", s.conflicts);
+  out.push(
+    "Tests unknown. No test result recorded.",
+    ...s.violations.map((v) => "Blocked: " + v),
+  );
+  if (explain)
+    out.push(
+      "git status --porcelain=v2 --branch shows the cached upstream and file state.",
+      "git diff --cached shows the next commit. git diff shows remaining edits.",
+      "git status -uall includes untracked files. Cached refs may be stale.",
+      ...(s.base
+        ? [
+            "git diff " +
+              s.mergeBase +
+              " " +
+              s.head +
+              " shows the committed patch.",
+          ]
+        : []),
+    );
+  return out.join("\n");
 }
