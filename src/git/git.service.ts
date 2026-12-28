@@ -18,8 +18,8 @@ export function parseStatus(raw: string) {
   let branch = "",
     head: string | null = null,
     upstream: string | null = null,
-    ahead = 0,
-    behind = 0;
+    ahead: number | null = null,
+    behind: number | null = null;
   for (let i = 0; i < records.length; i++) {
     const row = records[i]!;
     if (!row) continue;
@@ -65,6 +65,11 @@ export function parseStatus(raw: string) {
     currentBranch: branch,
     head,
     upstream,
+    upstreamState: !upstream
+      ? "absent"
+      : ahead === null
+        ? "unavailable"
+        : "measured",
     ahead,
     behind,
     staged,
@@ -76,7 +81,10 @@ export function parseStatus(raw: string) {
 }
 
 export class GitService {
-  constructor(readonly cwd = process.cwd()) {}
+  constructor(
+    readonly cwd = process.cwd(),
+    private env: NodeJS.ProcessEnv = process.env,
+  ) {}
   run(args: string[], optional = false) {
     const result = spawnSync(
       "git",
@@ -84,7 +92,7 @@ export class GitService {
       {
         cwd: this.cwd,
         env: {
-          ...process.env,
+          ...this.env,
           LC_ALL: "C",
           GIT_NO_LAZY_FETCH: "1",
           GIT_TERMINAL_PROMPT: "0",

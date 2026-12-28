@@ -158,6 +158,49 @@
   };
 
   const COMMAND_DOCS = {
+    verify: {
+      title: "bloop verify -- <command>",
+      desc: "Run a trusted command in a temporary clone of HEAD. This is not a sandbox. Dependencies are not installed automatically.",
+      example: "$ bloop verify --timeout 60 -- node --test",
+      rows: [
+        ["--json", "Emit local evidence without command logs."],
+        [
+          "Result",
+          "Bound to the exact commit for 24 hours. A passing command does not guarantee that every test ran.",
+        ],
+      ],
+    },
+    doctor: {
+      title: "bloop doctor",
+      desc: "Find the active executable, upstream, default base and shallow history.",
+      example: "$ bloop doctor",
+      rows: [
+        [
+          "Setup",
+          "Compare the PATH entry with the executable you intended to run.",
+        ],
+      ],
+    },
+    agent: {
+      title: "bloop agent --base origin/main",
+      desc: "Get a JSON preflight result with one recommended action. Keep local paths private.",
+      example: "$ bloop agent --base origin/main",
+      rows: [
+        ["--policy", "Evaluate a local policy before the agent finishes."],
+      ],
+    },
+    init: {
+      title: "bloop init --hook",
+      desc: "Preview an advisory pre-push hook. Existing hooks are preserved. The hook expects bloop on PATH.",
+      example: "$ bloop init --hook",
+      rows: [["--remove", "Remove the unchanged Bloop hook."]],
+    },
+    diff: {
+      title: "bloop diff",
+      desc: "Read local edits without changing the index.",
+      example: "$ bloop diff --staged",
+      rows: [["--staged", "Inspect the next commit."]],
+    },
     check: {
       title: "bloop check --base origin/main",
       desc: "Read-only preflight inspection separating committed PR scope from staged index and working-tree changes. Runs completely offline with zero Git writes.",
@@ -171,10 +214,7 @@ $ bloop check --base origin/main --policy .bloop.policy.json`,
           "--base <ref>",
           "Compare HEAD against the merge base of an explicit ref (defaults to remote HEAD if unambiguous).",
         ],
-        [
-          "--explain",
-          "Attach the exact native git command for every reported scope observation.",
-        ],
+        ["--explain", "Show Git commands for inspecting the reported scopes."],
         [
           "--format md",
           "Emit reviewer-safe Markdown containing committed changes only (omits untracked and unstaged paths).",

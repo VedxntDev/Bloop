@@ -57,7 +57,7 @@
           <div class="get">
             <a
               class="download"
-              href="downloads/bloop-mac.zip"
+              href="downloads/bloop-source.zip"
               download
               id="download"
               ><svg
@@ -70,19 +70,18 @@
                 aria-hidden="true"
               >
                 <path d="M12 2v13m-5-5 5 5 5-5M3 15v6h18v-6" /></svg
-              ><span>Download for Mac</span></a
+              ><span>Get source</span></a
             >
             <select id="platform" aria-label="Select your platform">
-              <option value="mac">Apple silicon</option>
-              <option value="source">Linux / Intel Mac</option>
+              <option value="source">Mac / Linux</option>
               <option value="windows">Windows</option>
             </select>
           </div>
           <p class="first-run" id="guide">
-            Unzip in Downloads. Run this inside your Git repo.
+            Open bloop-source after unzipping. Requires Bun and Git.
           </p>
           <button id="copy-start" type="button" title="Copy command">
-            <code>~/Downloads/bloop-mac/bloop status</code
+            <code>bun install --frozen-lockfile &amp;&amp; bun run build</code
             ><svg
               width="18"
               height="18"
@@ -416,9 +415,8 @@
             <div class="scope-point">
               <h3>Reproducible with standard Git</h3>
               <p>
-                Add --explain to pair every notice with the exact Git command
-                behind it, so any contributor or reviewer can verify the output
-                locally.
+                Use --explain to see how Git compares the working tree, index
+                and committed changes.
               </p>
             </div>
             <div class="scope-point">
@@ -459,6 +457,50 @@
               <span class="command-nav-hint">Read-only PR scope preflight</span>
             </button>
             <button
+              type="button"
+              role="tab"
+              data-cmd="verify"
+              aria-selected="false"
+            >
+              <span class="command-nav-name">bloop verify</span
+              ><span class="command-nav-hint">Test committed code</span></button
+            ><button
+              type="button"
+              role="tab"
+              data-cmd="doctor"
+              aria-selected="false"
+            >
+              <span class="command-nav-name">bloop doctor</span
+              ><span class="command-nav-hint">Diagnose setup</span></button
+            ><button
+              type="button"
+              role="tab"
+              data-cmd="agent"
+              aria-selected="false"
+            >
+              <span class="command-nav-name">bloop agent</span
+              ><span class="command-nav-hint"
+                >JSON for coding agents</span
+              ></button
+            ><button
+              type="button"
+              role="tab"
+              data-cmd="init"
+              aria-selected="false"
+            >
+              <span class="command-nav-name">bloop init</span
+              ><span class="command-nav-hint"
+                >Advisory pre-push hook</span
+              ></button
+            ><button
+              type="button"
+              role="tab"
+              data-cmd="diff"
+              aria-selected="false"
+            >
+              <span class="command-nav-name">bloop diff</span
+              ><span class="command-nav-hint">Review local edits</span></button
+            ><button
               type="button"
               role="tab"
               aria-selected="false"
@@ -610,9 +652,9 @@
                 untracked or unstaged paths.
               </li>
               <li>
-                <strong>Explicit AI boundaries:</strong> Optional AI workflows
-                (status, commit, pr, changelog) require your own OpenRouter
-                configuration and never execute automatically during check.
+                <strong>Explicit AI boundaries:</strong> Only
+                <code>bloop commit --ai</code> asks to send filenames to
+                OpenRouter. Review the request before approving it.
               </li>
             </ul>
           </div>
@@ -657,8 +699,7 @@ bloop check --base origin/main --policy .bloop.policy.json</pre
             Build and run from source
           </h2>
           <p class="section-lead">
-            The Apple silicon beta is not notarized. If macOS blocks it, build
-            locally. Download the
+            Download the
             <a href="downloads/bloop-source.zip" download>beta source</a>, unzip
             it and open bloop-source in your terminal. You need Git and
             <a href="https://bun.sh">Bun</a>.
@@ -682,12 +723,14 @@ bun run build</pre
             <div class="install-step">
               <h3>Run your first read-only preflight check</h3>
               <p>
-                Verify what a reviewer sees on your current branch against
-                origin/main:
+                Run Doctor, then use the full path to your binary inside any Git
+                repository. Replace the example paths below.
               </p>
               <pre class="code-block">
-./dist/bloop check --base origin/main
-./dist/bloop check --base origin/main --explain</pre
+./dist/bloop --version
+cd ~/your-repository
+~/Downloads/bloop-source/dist/bloop doctor
+~/Downloads/bloop-source/dist/bloop status</pre
               >
             </div>
 

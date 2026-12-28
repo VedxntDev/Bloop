@@ -31,9 +31,9 @@
 bloop check --base origin/main --json &gt; ../check.json</pre
         >
         <p>
-          Each file counts as one run, including duplicates. Results reflect the
-          policy used for each run. An empty violations list cannot establish
-          that tests passed.
+          Exact duplicate reports are skipped. Local reports are self-reported,
+          never CI proof. Results reflect the policy used for each run. An empty
+          violations list cannot establish that tests passed.
         </p>
         <label class="report-input"
           >Choose local reports
@@ -45,6 +45,9 @@ bloop check --base origin/main --json &gt; ../check.json</pre
             <thead>
               <tr>
                 <th>Run</th>
+                <th>Revision</th>
+                <th>Policy</th>
+                <th>Local command</th>
                 <th>Result</th>
                 <th>Committed paths</th>
                 <th>Staged paths</th>

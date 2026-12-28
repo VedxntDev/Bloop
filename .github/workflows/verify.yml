@@ -12,6 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: oven-sh/setup-bun@v2
@@ -19,7 +20,14 @@ jobs:
           bun-version: 1.3.14
       - run: bun install --frozen-lockfile
       - run: bun run verify
-      - run: ./dist/bloop status --json
+      - name: Verify exact checkout and standalone CLI
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
+          export PATH="$(dirname "$(command -v git)"):/usr/bin:/bin"
+          ./dist/bloop status --json
+      - if: runner.os == 'Linux'
+        run: bun run build:site && unzip -t site/downloads/bloop-source.zip
       - if: github.event_name == 'pull_request'
         run: ./dist/bloop check --base ${{ github.event.pull_request.base.sha }} --format md
       - uses: actions/upload-artifact@v4

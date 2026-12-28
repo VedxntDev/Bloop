@@ -1,7 +1,7 @@
 # Before reporting a Git change complete
 
 1. Identify the intended base ref with the author or repository instructions.
-2. Run `bloop check --base <ref> --json` in the worktree, adding an explicitly selected `--policy <file>` if provided.
+2. Run `bloop agent --base <ref>` in the worktree, adding an explicitly selected `--policy <file>` if provided.
 3. Exit 2 or incomplete JSON means stop and report missing evidence. Never substitute another base silently.
 4. Exit 1 means summarize the violations and ask the author how to handle unrelated changes.
 5. Compare committed, staged, untracked and unstaged lists to the requested change. Call out partial and overlapping paths.

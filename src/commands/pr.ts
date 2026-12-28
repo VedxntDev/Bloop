@@ -1,3 +1,4 @@
+import { describe } from "./verify";
 import type { Snapshot } from "./status";
 import { safe } from "../git/git.service";
 export function literal(s: string) {
@@ -21,11 +22,11 @@ export function markdown(s: Snapshot) {
     "",
     s.mergeBase + " to " + s.head,
     "",
-    ...s.committed.map((p) => "- " + literal(p)),
+    ...s.committed.map((p) => "- " + literal(p) + " (" + s.stats[p] + ")"),
     ...(s.committed.length ? [] : ["No committed changes."]),
     "",
     "## Validation",
     "",
-    "No test result recorded for this revision.",
+    describe(s.validation),
   ].join("\n");
 }

@@ -2,11 +2,18 @@ import { GitService, parseStatus, safe } from "../git/git.service";
 import { readFileSync } from "node:fs";
 import { matchesGlob } from "node:path";
 import { z } from "zod";
+import { describe, evidence, type Evidence } from "./verify";
+import { createHash } from "node:crypto";
+const patterns = z.array(z.string().min(1).max(128)).max(50).optional();
 const policy = z
   .object({
     version: z.literal(1),
     rules: z
       .object({
+        blockStagedPatterns: patterns,
+        blockCommittedPatterns: patterns,
+        allowPaths: patterns,
+        testPatterns: patterns,
         failOnPartialStaging: z.boolean().optional(),
         warnOnUntrackedTests: z.boolean().optional(),
         blockUntrackedPatterns: z
@@ -33,6 +40,8 @@ export type Options = {
   format?: string;
   explain?: boolean;
   local?: boolean;
+  verbose?: boolean;
+  path?: string;
 };
 export function inspect(
   g: GitService,
@@ -54,6 +63,7 @@ export function inspect(
   let base: string | null = null,
     mergeBase: string | null = null,
     committed: string[] = [];
+  const stats: Record<string, string> = Object.create(null);
   if (!ref && !o.local)
     throw Error(
       "No cached origin/HEAD. Use --base <ref> or bloop status for local scope.",
@@ -74,14 +84,20 @@ export function inspect(
         "--no-textconv",
         "--no-renames",
         "--ignore-submodules=none",
-        "--name-only",
+        "--numstat",
         "-z",
         mergeBase,
         s.head,
         "--",
       ])
       .split("\0")
-      .filter(Boolean);
+      .filter(Boolean)
+      .map((row) => {
+        const [added, removed, ...parts] = row.split("\t");
+        const path = parts.join("\t");
+        stats[path] = added === "-" ? "binary" : "+" + added + " / -" + removed;
+        return path;
+      });
   }
   if (raw !== g.statusRaw() || (ref && g.resolve(ref) !== base)) {
     if (retry) return inspect(g, o, false) as Snapshot;
@@ -90,15 +106,30 @@ export function inspect(
   const staged = new Set(s.staged),
     partial = s.unstaged.filter((p) => staged.has(p));
   const violations: string[] = [];
-  const overlap = committed.filter((path) => staged.has(path));
-  const untrackedTests = s.untracked.filter((path) =>
-    /(^|\/)(__tests__|tests?)\/|\.(test|spec)\./.test(path),
+  const original = new Set(committed);
+  const renamed = new Set(
+    s.renames.filter((r) => original.has(r.from)).map((r) => r.to),
   );
-  const blocked = s.untracked.filter((p) =>
-    rules.blockUntrackedPatterns?.some((pattern) =>
-      matchesGlob(p.split("/").pop()!, pattern),
-    ),
+  const overlap = s.staged.filter(
+    (path) => original.has(path) || renamed.has(path),
   );
+  const matches = (p: string, list?: string[]) =>
+    list?.some((pattern) => matchesGlob(p.split("/").pop()!, pattern));
+  const restricted = (paths: string[], patterns?: string[]) =>
+    paths.filter((p) => !rules.allowPaths?.includes(p) && matches(p, patterns));
+  const stagedBlocked = restricted(s.staged, rules.blockStagedPatterns),
+    committedBlocked = restricted(committed, rules.blockCommittedPatterns);
+  if (stagedBlocked.length) violations.push("Restricted staged path");
+  if (committedBlocked.length) violations.push("Restricted committed path");
+  const untrackedTests = s.untracked.filter(
+    (path) =>
+      /(^|\/)(__tests__|tests?)\/|\.(test|spec)\./.test(path) ||
+      /(^|\/)test_[^/]+\.py$|_test\.(go|py|rb)$|_spec\.rb$|Test\.(java|kt)$/.test(
+        path,
+      ) ||
+      matches(path, rules.testPatterns),
+  );
+  const blocked = restricted(s.untracked, rules.blockUntrackedPatterns);
   if (blocked.length) violations.push("Blocked untracked filename");
   if (rules.requireExplicitBase && !o.base)
     violations.push("Explicit base required");
@@ -117,10 +148,13 @@ export function inspect(
   )
     violations.push("Clean working tree required");
   if (rules.requireBase && !base) violations.push("Comparison base required");
+  if (rules.rejectBehind && s.behind === null)
+    throw Error("Upstream comparison unavailable. Check git branch -vv.");
   if (rules.rejectBehind && s.behind) violations.push("Behind cached upstream");
   if (
     (rules.failOnPartialStaging ||
       rules.rejectOverlap ||
+      rules.blockCommittedPatterns ||
       rules.maxFiles !== undefined ||
       rules.blockedPrefixes) &&
     !base
@@ -135,6 +169,16 @@ export function inspect(
   )
     violations.push("Restricted path changed");
   const checks = [
+    ...stagedBlocked.map((path) => ({
+      id: "policy.staged",
+      level: "error",
+      path,
+    })),
+    ...committedBlocked.map((path) => ({
+      id: "policy.committed",
+      level: "error",
+      path,
+    })),
     ...overlap.map((path) => ({ id: "scope.overlap", level: "notice", path })),
     ...partial.map((path) => ({ id: "scope.partial", level: "notice", path })),
     ...untrackedTests.map((path) => ({
@@ -150,6 +194,7 @@ export function inspect(
   ];
   return {
     schema: 1,
+    stats,
     ...s,
     checks,
     base,
@@ -159,12 +204,16 @@ export function inspect(
     untrackedTests,
     partial,
     violations,
-    validation: { state: "unknown" },
+    validation: evidence(g, s.head),
+    policyId: o.policy
+      ? createHash("sha256").update(JSON.stringify(rules)).digest("hex")
+      : null,
     complete: true,
   };
 }
 export type Snapshot = ReturnType<typeof parseStatus> & {
   schema: number;
+  stats: Record<string, string>;
   checks: { id: string; level: string; path: string }[];
   base: string | null;
   mergeBase: string | null;
@@ -173,33 +222,67 @@ export type Snapshot = ReturnType<typeof parseStatus> & {
   untrackedTests: string[];
   partial: string[];
   violations: string[];
-  validation: { state: string };
+  validation: Evidence;
+  policyId: string | null;
   complete: boolean;
 };
-export function terminal(s: Snapshot, explain = false) {
+export function nextAction(s: Snapshot) {
+  if (s.conflicts.length) return "Resolve conflicts with git status";
+  if (s.violations.length) return "Review policy failures before sharing";
+  if (s.partial.length || s.overlap.length)
+    return "Compare git diff --cached and git diff";
+  if (s.untrackedTests.length)
+    return "Review possible missing tests with git status -uall";
+  if (s.unstaged.length) return "Inspect edits with git diff";
+  if (s.staged.length) return "Review the next commit with git diff --cached";
+  if (s.untracked.length) return "Review untracked paths with git status -uall";
+  if (!s.base) return "Compare with bloop check --base <ref>";
+  if (s.upstreamState !== "measured")
+    return "Inspect tracking with git branch -vv";
+  return "Review committed scope with bloop pr " + s.base.slice(0, 12);
+}
+export function terminal(s: Snapshot, explain = false, o: Options = {}) {
   const out = [
     "Bloop / " +
       safe(s.currentBranch) +
       "  " +
       (s.head?.slice(0, 10) ?? "unborn"),
-    s.upstream
-      ? "Cached " +
-        safe(s.upstream) +
-        "  " +
-        s.ahead +
-        " ahead, " +
-        s.behind +
-        " behind"
-      : "Upstream unknown",
+    s.upstreamState === "unavailable"
+      ? "Cached upstream unavailable"
+      : s.upstream
+        ? "Cached " +
+          safe(s.upstream) +
+          "  " +
+          s.ahead +
+          " ahead, " +
+          s.behind +
+          " behind"
+        : "Upstream unknown",
   ];
+  out.push(
+    "Next: " + nextAction(s),
+    describe(s.validation),
+    ...s.violations.map((v) => "Blocked: " + v),
+  );
+  if (o.path)
+    out.push("Display prefix: " + safe(o.path) + " (policy covers all paths)");
   function group(label: string, paths: string[]) {
+    const rows = o.path ? paths.filter((p) => p.startsWith(o.path!)) : paths;
+    if (!rows.length && !o.verbose) return;
+    const max = o.verbose ? Infinity : 3;
     out.push(
-      label + " (" + paths.length + ")",
-      ...paths.slice(0, 20).map((p) => "  " + safe(p)),
+      label + " (" + rows.length + ")",
+      ...rows.slice(0, max).map((p) => "  " + safe(p)),
     );
-    if (paths.length > 20) out.push("  ... use --json for all paths");
+    if (rows.length > max) out.push("  ... use --verbose for all paths");
   }
-  if (s.base)
+  group(
+    "Restricted paths",
+    s.checks.filter((c) => c.level === "error").map((c) => c.path),
+  );
+  if (s.base && !s.committed.length)
+    out.push("No committed changes since merge base");
+  else if (s.base)
     group("Committed since " + s.mergeBase!.slice(0, 10), s.committed);
   else out.push("Local scope only. Use check --base <ref> for PR scope.");
   group("Staged", s.staged);
@@ -210,10 +293,6 @@ export function terminal(s: Snapshot, explain = false) {
     group("Possible untracked tests", s.untrackedTests);
   if (s.partial.length) group("Partially staged", s.partial);
   if (s.conflicts.length) group("Conflicts", s.conflicts);
-  out.push(
-    "Tests unknown. No test result recorded.",
-    ...s.violations.map((v) => "Blocked: " + v),
-  );
   if (explain)
     out.push(
       "git status --porcelain=v2 --branch shows the cached upstream and file state.",

@@ -2,6 +2,7 @@ import { GitService, safe } from "../git/git.service";
 import { confirm, text, isCancel } from "@clack/prompts";
 import { suggest } from "../ai/ai.config";
 export async function commitCommand(g: GitService, ai = false) {
+  const initial = g.statusRaw();
   const s = g.getStatus();
   if (s.conflicts.length) throw Error("Resolve conflicts first");
   if (!s.staged.length)
@@ -35,7 +36,7 @@ export async function commitCommand(g: GitService, ai = false) {
     initialValue: false,
   });
   if (isCancel(ok) || !ok) return;
-  if (before !== snapshot() || s.head !== g.getStatus().head)
+  if (before !== snapshot() || initial !== g.statusRaw())
     throw Error("Index or HEAD changed. Review again.");
   console.log(g.commit(message));
 }

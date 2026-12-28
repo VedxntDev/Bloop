@@ -7,6 +7,9 @@
     "rejectUntrackedTests": true,
     "maxFiles": 80,
     "blockedPrefixes": [".env.local", "credentials/"],
-    "blockUntrackedPatterns": [".env", ".env.*", "*.pem"]
+    "blockUntrackedPatterns": [".env", ".env.*", "*.pem"],
+    "blockCommittedPatterns": [".env", ".env.*", "*.pem"],
+    "blockStagedPatterns": [".env", ".env.*", "*.pem"],
+    "allowPaths": [".env.example"]
   }
 }

@@ -5,11 +5,6 @@
     link = $("download"),
     guide = $("guide");
   const platforms = {
-    mac: [
-      "Download for Mac",
-      "Unzip in Downloads. Run this inside your Git repo.",
-      "~/Downloads/bloop-mac/bloop status",
-    ],
     source: [
       "Get source",
       "Unzip and open bloop-source. Build with Bun and Git.",
@@ -23,10 +18,7 @@
   };
   function setup() {
     const [title, hint, cmd] = platforms[os.value];
-    link.href =
-      os.value === "mac"
-        ? "downloads/bloop-mac.zip"
-        : "downloads/bloop-source.zip";
+    link.href = "downloads/bloop-source.zip";
     link.querySelector("span").textContent = title;
     guide.textContent = hint;
     copy.querySelector("code").textContent = cmd;

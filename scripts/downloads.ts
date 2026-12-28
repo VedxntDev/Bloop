@@ -1,5 +1,5 @@
 import { zipSync, type Zippable } from "fflate";
-import { createHash } from "node:crypto";
+import { rmSync } from "node:fs";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
 const output = "site/downloads";
@@ -19,15 +19,4 @@ for (const path of [
 }
 writeFileSync(output + "/bloop-source.zip", zipSync(source));
 
-const executable = readFileSync("dist/bloop-mac");
-const digest = createHash("sha256").update(executable).digest("hex");
-writeFileSync(
-  output + "/bloop-mac.zip",
-  zipSync(
-    {
-      "bloop-mac/bloop": [executable, { os: 3, attrs: (0o100755 << 16) >>> 0 }],
-      "bloop-mac/SHA256SUMS": new TextEncoder().encode(digest + "  bloop\n"),
-    },
-    { level: 5 },
-  ),
-);
+rmSync(output + "/bloop-mac.zip", { force: true });

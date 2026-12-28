@@ -41,9 +41,31 @@ Use [the versioned sample](examples/policy.json) and [agent instructions](exampl
 - Exit 0 means inspection complete without violations. Exit 1 indicates conflicts or policy failure. Exit 2 indicates incomplete analysis or invalid inputs.
 - requireBase and requireExplicitBase distinguish a resolved base from an explicit argument. rejectBehind checks cached upstream counts only. requireClean covers staged, unstaged and untracked paths.
 - rejectPartial covers index plus working tree. rejectOverlap covers committed plus staged paths. failOnPartialStaging combines both. warnOnUntrackedTests and rejectUntrackedTests use filename heuristics. blockUntrackedPatterns matches basenames with globs. blockedPrefixes checks committed paths. maxFiles bounds committed path count.
-- CI uses full history and checks the PR comparison. CI cannot see files left on the author's machine. The local team report counts reports, including duplicates, without tracking individuals.
+- CI uses full history and checks the PR comparison. CI cannot see files left on the author's machine. The local report skips byte-identical files and displays the policy ID, commit and self-reported local command outcome.
 
+## Check a committed revision
+
+Run these commands in a trusted Git worktree with the compiled binary on PATH. The agent command returns the same local snapshot as check --json. A path prefix filters terminal display only. It does not narrow policy evaluation or JSON.
+
+```sh
+bloop doctor
+bloop status --verbose
+bloop check --base origin/main --path packages/api/
+bloop diff --staged
+bloop verify --timeout 90 -- node --test
+bloop agent --base origin/main
+```
+
+Verify executes the supplied program in a disposable local clone of HEAD with a restricted inherited environment. It is **not a sandbox**. Commands can access your network and files. No dependencies are installed automatically. Choose a command that runs from a fresh checkout. A nonzero command exit means failure, including missing project dependencies. A setup failure, timeout, interruption or changed tracked input produces incomplete evidence. Default timeout is 300 seconds.
+
+The last result for each checkout and revision is stored under ~/.bloop/runs. Reports use it for 24 hours only when commit and tree match. The record contains the executable basename, revision, tree, platform, timestamp, duration and exit outcome. It omits arguments, environment values and output. Successful execution does not establish test coverage. Results never certify uncommitted edits. CI independently checks out and runs on the PR head.
+
+Use `bloop init --hook` to preview and approve an advisory pre-push hook and `bloop init --hook --remove` to remove it. Requires bloop on PATH. It respects existing hooks and custom hook directories, inspects pushed refs and never blocks a push on a policy result.
+
+blockStagedPatterns and blockCommittedPatterns extend basename checks to new scopes. allowPaths is an exact relative-path exception to the three basename rules only. testPatterns adds custom test filename globs. Filename rules cannot establish absence of secrets. Unavailable tracking counts are null. A required comparison with missing tracking information exits 2.
+
+Run `bun scripts/benchmark.ts` after building to time a disposable 10,000-file repository. See the omitted-helper test in tests/check.test.ts for a reproducible clean-checkout example.
 
 ## Package website downloads
 
-Run `bun run build:site` from the repository root. Vercel runs this command and serves `site/`. The build cross-compiles the Apple silicon binary and packages both downloads without requiring a system ZIP utility. The Mac build is not notarized. Build from source if macOS blocks the download.
+Run `bun run build:site` from the repository root. Vercel runs this command and serves `site/`. Only a source archive is distributed. Local macOS builds are ad-hoc signed and checked before checksumming. This is not a notarized publisher release.

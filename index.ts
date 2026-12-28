@@ -8,6 +8,9 @@ import { changelog } from "./src/commands/changelog";
 import { branchCommand } from "./src/commands/branch";
 import { commitCommand } from "./src/commands/commit";
 import { save } from "./src/commands/export";
+import { verify } from "./src/commands/verify";
+import { doctor, hookCommand } from "./src/commands/tools";
+import { nextAction } from "./src/commands/status";
 import pkg from "./package.json";
 const g = new GitService();
 function check(o: Options = {}) {
@@ -17,10 +20,10 @@ function check(o: Options = {}) {
   const s = inspect(g, o);
   console.log(
     o.json || o.format === "json"
-      ? JSON.stringify(s)
+      ? JSON.stringify({ ...s, next: nextAction(s) })
       : o.format === "md"
         ? markdown(s)
-        : terminal(s, o.explain),
+        : terminal(s, o.explain, o),
   );
   if (s.violations.length) process.exitCode = 1;
 }
@@ -40,11 +43,15 @@ cli
   .option("--json")
   .option("--format <format>")
   .option("--policy <file>")
+  .option("--verbose")
+  .option("--path <prefix>", "Filter terminal paths only")
   .option("--explain")
   .action(check);
 cli
   .command("status")
   .option("--json")
+  .option("--verbose")
+  .option("--path <prefix>", "Filter terminal paths only")
   .option("--explain")
   .action((o) => check({ ...o, local: true }));
 cli
@@ -80,6 +87,45 @@ cli
     interactive();
     await commitCommand(g, o.ai);
   });
+cli
+  .command("doctor")
+  .description("Diagnose Git, executable and tracking")
+  .action(() => doctor(g));
+cli
+  .command("verify [args...]")
+  .description("Run a trusted command in a temporary HEAD clone after --")
+  .option("--json")
+  .option("--timeout <seconds>", "Maximum runtime", "300")
+  .action(async (args, o) => {
+    if (!process.argv.includes("--"))
+      throw Error("Specify a trusted command after --");
+    await verify(g, args, Number(o.timeout), o.json);
+  });
+cli
+  .command("agent")
+  .description("Machine-readable PR preflight")
+  .option("--base <ref>")
+  .option("--policy <file>")
+  .action((o) => check({ ...o, json: true }));
+cli
+  .command("init")
+  .requiredOption("--hook")
+  .option("--remove")
+  .option("--yes")
+  .description("Preview an advisory pre-push hook")
+  .action((o) => hookCommand(g, o.remove, o.yes));
+cli
+  .command("diff")
+  .description("Inspect local edits")
+  .option("--staged")
+  .action((o) => {
+    console.log(
+      (o.staged ? g.getStagedDiff() : g.getUnstagedDiff())
+        .split("\n")
+        .map((line: string) => safe(line))
+        .join("\n"),
+    );
+  });
 cli.command("branch").action(async () => {
   interactive();
   await branchCommand();
@@ -99,9 +145,16 @@ cli
     interactive();
     const value = await select({
       message: "Bloop",
-      options: ["check", "status", "commit", "branch", "pr", "changelog"].map(
-        (value) => ({ value, label: value }),
-      ),
+      options: [
+        "check",
+        "status",
+        "doctor",
+        "diff",
+        "commit",
+        "branch",
+        "pr",
+        "changelog",
+      ].map((value) => ({ value, label: value })),
     });
     if (!isCancel(value)) await cli.parseAsync([value], { from: "user" });
   });
@@ -117,7 +170,12 @@ try {
     process.exitCode = 2;
     const error = safe(e.message ?? String(e));
     if (!e.code?.startsWith?.("commander.")) console.error(error);
-    if (process.argv.includes("--json") || process.argv.includes("json"))
+    if (
+      process.argv[2] === "agent" ||
+      process.argv.includes("--format=json") ||
+      process.argv.includes("--json") ||
+      process.argv.includes("json")
+    )
       console.log(JSON.stringify({ schema: 1, complete: false, error }));
   }
 }
